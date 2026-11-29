@@ -64,7 +64,7 @@ human can check what the model claimed.
 ## Install
 
 ```bash
-git clone https://github.com/YOUR-USER/vahti.git
+git clone https://github.com/rftraining/vahti.git
 cd vahti
 sudo ./install.sh
 ```

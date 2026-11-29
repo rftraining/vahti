@@ -54,6 +54,12 @@ class Handler(BaseHTTPRequestHandler):
                 message["tool_calls"] = calls(tools)
         elif tools and BEHAVIOUR == "wrongtool" and len(tool_results) == 1:
             message["tool_calls"] = calls(tools)
+        elif request.get("format") and BEHAVIOUR != "noformat":
+            message["content"] = json.dumps({
+                "status": "CRITICAL", "summary": "Mock report.",
+                "findings": [{"severity": "OK", "text": "disk fine"},
+                             {"severity": "CRITICAL", "text": "12 failed SSH logins (intruder1)"}],
+                "actions": ["a", "b", "c", "d"]})
         else:
             message["content"] = "Everything looks fine." if BEHAVIOUR == "noformat" else REPORT
         self._send({"message": message, "prompt_eval_count": 100, "eval_count": 20})

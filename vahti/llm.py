@@ -61,8 +61,9 @@ class OllamaClient:
         tags = self._request("/api/tags")
         return [m.get("name", "") for m in tags.get("models", [])]
 
-    def chat(self, messages, tools=None):
-        """One chat round. Returns the assistant message dict."""
+    def chat(self, messages, tools=None, fmt=None):
+        """One chat round. fmt is an optional JSON schema that the answer must
+        follow (Ollama structured output). Returns the assistant message dict."""
         payload = {
             "model": self.model,
             "messages": messages,
@@ -73,6 +74,8 @@ class OllamaClient:
         }
         if tools:
             payload["tools"] = tools
+        if fmt:
+            payload["format"] = fmt
         reply = self._request("/api/chat", payload)
         self.metrics.add("llm_calls")
         self.metrics.add("prompt_tokens", int(reply.get("prompt_eval_count") or 0))

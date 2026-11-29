@@ -6,7 +6,10 @@ Security rules for this module:
   * the only value a model may supply is an integer number of hours, which is
     validated and clamped here;
   * output is summarised and truncated in Python, because small local models
-    lose track of long raw logs.
+    lose track of long raw logs;
+  * every tool also JUDGES its own result (OK / WARNING / CRITICAL) with plain
+    rules. Version 1.0 left that judgement to the model, which called a disk
+    at 70 % "critical". Code compares numbers; the model writes sentences.
 """
 
 import collections
@@ -58,9 +61,9 @@ def disk_usage(args, cfg):
                     "-x", "tmpfs", "-x", "devtmpfs", "-x", "squashfs",
                     "-x", "overlay", "-x", "efivarfs"])
     if not ok:
-        return out
+        return "UNKNOWN", out
     limit = cfg.getint("agent", "disk_warn_percent")
-    lines = []
+    lines, level = [], "OK"
     for row in out.splitlines()[1:]:
         parts = row.split()
         if len(parts) < 5:
@@ -70,9 +73,11 @@ def disk_usage(args, cfg):
             value = int(pcent.rstrip("%"))
         except ValueError:
             continue
-        flag = f"  <-- ABOVE THE {limit}% THRESHOLD" if value >= limit else ""
+        flag = ""
+        if value >= limit:
+            flag, level = f"  <-- ABOVE THE {limit}% THRESHOLD", "CRITICAL"
         lines.append(f"{target}: {used} used of {size}, {avail} free ({value}% full){flag}")
-    return "\n".join(lines) or "no filesystems found"
+    return level, "\n".join(lines) or "no filesystems found"
 
 
 def memory_and_load(args, cfg):
@@ -85,7 +90,7 @@ def memory_and_load(args, cfg):
         with open("/proc/loadavg") as handle:
             load = handle.read().split()[:3]
     except (OSError, ValueError, IndexError) as exc:
-        return f"unavailable: {exc}"
+        return "UNKNOWN", f"unavailable: {exc}"
     gib = 1024 * 1024
     total = info.get("MemTotal", 0)
     used = total - info.get("MemAvailable", 0)
@@ -93,7 +98,12 @@ def memory_and_load(args, cfg):
     swap_used = swap_total - info.get("SwapFree", 0)
     cpus = os.cpu_count() or 1
     pct = round(100 * used / total) if total else 0
-    return (
+    try:
+        overloaded = float(load[0]) > 2 * cpus
+    except ValueError:
+        overloaded = False
+    level = "WARNING" if pct >= 90 or overloaded else "OK"
+    return level, (
         f"RAM: {used / gib:.1f} GiB used of {total / gib:.1f} GiB ({pct}%)\n"
         f"Swap: {swap_used / gib:.1f} GiB used of {swap_total / gib:.1f} GiB\n"
         f"Load average (1/5/15 min): {' '.join(load)} on {cpus} CPU(s)"
@@ -103,11 +113,11 @@ def memory_and_load(args, cfg):
 def failed_services(args, cfg):
     ok, out = _run(["systemctl", "--failed", "--no-legend", "--plain", "--no-pager"])
     if not ok:
-        return out
+        return "UNKNOWN", out
     units = [line.split()[0] for line in out.splitlines() if line.strip()]
     if not units:
-        return "No failed systemd units."
-    return f"{len(units)} failed systemd unit(s): " + ", ".join(units)
+        return "OK", "No failed systemd units."
+    return "CRITICAL", f"{len(units)} failed systemd unit(s): " + ", ".join(units)
 
 
 def summarise_journal(json_lines):
@@ -126,12 +136,12 @@ def summarise_journal(json_lines):
         counts[ident] += 1
         samples.setdefault(ident, message.strip()[:160])
     if not counts:
-        return "No error-level log entries."
+        return "OK", "No error-level log entries."
     total = sum(counts.values())
     lines = [f"{total} error-level log entries from {len(counts)} program(s):"]
     for ident, count in counts.most_common(6):
         lines.append(f"- {ident}: {count} entries, e.g. \"{samples[ident]}\"")
-    return "\n".join(lines)
+    return "WARNING", "\n".join(lines)
 
 
 def journal_errors(args, cfg):
@@ -139,8 +149,9 @@ def journal_errors(args, cfg):
     ok, out = _run(["journalctl", "-p", "3", "--since", f"{hours} hours ago",
                     "--no-pager", "-q", "-o", "json"])
     if not ok:
-        return out
-    return f"Last {hours} hours. " + summarise_journal(out)
+        return "UNKNOWN", out
+    level, text = summarise_journal(out)
+    return level, f"Last {hours} hours. " + text
 
 
 _FAILED = re.compile(r"Failed password for (?:invalid user )?(\S+) from (\S+)")
@@ -172,7 +183,7 @@ def summarise_ssh(log_text):
     if accepted:
         lines.append("Successful logins: " + ", ".join(
             f"{who} ({n})" for who, n in accepted.most_common(5)))
-    return "\n".join(lines)
+    return ("WARNING" if failed else "OK"), "\n".join(lines)
 
 
 def ssh_logins(args, cfg):
@@ -181,14 +192,15 @@ def ssh_logins(args, cfg):
     ok, out = _run(["journalctl", "-t", "sshd", "-t", "sshd-session",
                     "--since", f"{hours} hours ago", "--no-pager", "-q", "-o", "cat"])
     if not ok:
-        return out
-    return f"Last {hours} hours. " + summarise_ssh(out)
+        return "UNKNOWN", out
+    level, text = summarise_ssh(out)
+    return level, f"Last {hours} hours. " + text
 
 
 def pending_updates(args, cfg):
     ok, out = _run(["apt", "list", "--upgradable"], timeout=60)
     if not ok:
-        return out
+        return "UNKNOWN", out
     packages = [line for line in out.splitlines() if "[upgradable from:" in line]
     security = [line for line in packages if "-security" in line.split()[0]]
     reboot = os.path.exists("/var/run/reboot-required")
@@ -198,13 +210,17 @@ def pending_updates(args, cfg):
         names = ", ".join(line.split("/")[0] for line in packages[:8])
         text += f"\nExamples: {names}"
     text += "\nReboot required: " + ("yes" if reboot else "no")
-    return text
+    return ("WARNING" if security or reboot else "OK"), text
 
 
 def firewall_status(args, cfg):
     # The only privileged command in the project; whitelisted in /etc/sudoers.d/vahti
     ok, out = _run(["sudo", "-n", "/usr/sbin/ufw", "status"])
-    return out if out else "unavailable: empty answer from ufw"
+    if not ok or not out:
+        return "UNKNOWN", out or "unavailable: empty answer from ufw"
+    if "Status: active" in out:
+        return "OK", out
+    return "CRITICAL", out + "\nThe firewall is NOT active."
 
 
 def summarise_ports(ss_text):
@@ -227,14 +243,15 @@ def summarise_ports(ss_text):
         return ", ".join(sorted(items, key=lambda s: (s.split("/")[0], int(s.split("/")[1])
                                                      if s.split("/")[1].isdigit() else 0))) or "none"
 
-    return (f"Reachable from the network: {fmt(public)}\n"
-            f"Local only (127.0.0.1): {fmt(local - public)}")
+    return "OK", (f"Reachable from the network: {fmt(public)}\n"
+                  f"Local only (127.0.0.1): {fmt(local - public)}\n"
+                  "(informational: open ports are listed, not judged)")
 
 
 def listening_ports(args, cfg):
     ok, out = _run(["ss", "-H", "-tuln"])
     if not ok:
-        return out
+        return "UNKNOWN", out
     return summarise_ports(out)
 
 
@@ -277,9 +294,24 @@ def execute(name, args, cfg):
     """Run one tool by name and return its (truncated) text result."""
     function = TOOLS[name][0]
     try:
-        text = function(args if isinstance(args, dict) else {}, cfg)
+        level, text = function(args if isinstance(args, dict) else {}, cfg)
     except Exception as exc:  # a broken tool must never crash the daily report
-        text = f"unavailable: {type(exc).__name__}: {exc}"
+        level, text = "UNKNOWN", f"unavailable: {type(exc).__name__}: {exc}"
+    text = f"Verdict: {level}\n{text}"
     if len(text) > MAX_OUTPUT:
         text = text[:MAX_OUTPUT] + "\n[output truncated]"
     return text
+
+
+LEVELS = ("OK", "WARNING", "CRITICAL")
+
+
+def facts_status(raw):
+    """Highest verdict among the tool results: the status a correct report
+    must have. Computed without any AI, so it can be used to grade the AI."""
+    worst = -1
+    for text in raw.values():
+        match = re.match(r"Verdict: (\w+)", text)
+        if match and match.group(1) in LEVELS:
+            worst = max(worst, LEVELS.index(match.group(1)))
+    return LEVELS[worst] if worst >= 0 else "UNKNOWN"

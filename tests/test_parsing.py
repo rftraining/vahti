@@ -17,7 +17,8 @@ Server listening on 0.0.0.0 port 22.
 
 class SshTests(unittest.TestCase):
     def test_counts(self):
-        summary = tools.summarise_ssh(SSH_LOG)
+        level, summary = tools.summarise_ssh(SSH_LOG)
+        self.assertEqual(level, "WARNING")
         self.assertIn("Failed SSH login attempts: 3", summary)
         self.assertIn("203.0.113.7 (2)", summary)
         self.assertIn("127.0.0.1 (1)", summary)
@@ -25,7 +26,8 @@ class SshTests(unittest.TestCase):
         self.assertIn("alice from 192.168.56.1", summary)
 
     def test_empty(self):
-        self.assertIn("Failed SSH login attempts: 0", tools.summarise_ssh(""))
+        self.assertEqual(tools.summarise_ssh("")[0], "OK")
+        self.assertIn("Failed SSH login attempts: 0", tools.summarise_ssh("")[1])
 
 
 class JournalTests(unittest.TestCase):
@@ -37,12 +39,13 @@ class JournalTests(unittest.TestCase):
             json.dumps({"SYSLOG_IDENTIFIER": "odd", "MESSAGE": [1, 2, 3]}),  # binary message
             "not json",
         ])
-        summary = tools.summarise_journal(lines)
+        level, summary = tools.summarise_journal(lines)
+        self.assertEqual(level, "WARNING")
         self.assertIn("3 error-level log entries from 2 program(s)", summary)
         self.assertIn("kernel: 2 entries", summary)
 
     def test_empty(self):
-        self.assertEqual(tools.summarise_journal(""), "No error-level log entries.")
+        self.assertEqual(tools.summarise_journal(""), ("OK", "No error-level log entries."))
 
 
 class PortTests(unittest.TestCase):
@@ -51,7 +54,7 @@ class PortTests(unittest.TestCase):
               "tcp   LISTEN 0 128      0.0.0.0:22      0.0.0.0:*\n"
               "tcp   LISTEN 0 128         [::]:22         [::]:*\n"
               "udp   UNCONN 0 0   127.0.0.53%lo:53      0.0.0.0:*\n")
-        summary = tools.summarise_ports(ss)
+        _, summary = tools.summarise_ports(ss)
         self.assertIn("Reachable from the network: tcp/22", summary)
         self.assertIn("tcp/11434", summary.splitlines()[1])
         self.assertIn("udp/53", summary.splitlines()[1])
@@ -73,6 +76,31 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(orchestrator.parse_status("Sure!\nSTATUS: WARNING"), "WARNING")
         self.assertEqual(orchestrator.parse_status("All good."), "UNKNOWN")
         self.assertEqual(orchestrator.parse_status(""), "UNKNOWN")
+
+
+class RenderTests(unittest.TestCase):
+    def test_render_sorts_and_limits(self):
+        answer = json.dumps({
+            "status": "CRITICAL", "summary": "s",
+            "findings": [{"severity": "OK", "text": "a"}, {"severity": "CRITICAL", "text": "b"}],
+            "actions": ["1", "2", "3", "4"]})
+        report = orchestrator.render(answer)
+        self.assertTrue(report.startswith("STATUS: CRITICAL"))
+        self.assertLess(report.index("[CRITICAL] b"), report.index("[OK] a"))
+        self.assertNotIn("- 4", report)
+        self.assertEqual(orchestrator.parse_status(report), "CRITICAL")
+
+    def test_render_keeps_broken_answer(self):
+        self.assertEqual(orchestrator.render("not json"), "not json")
+        self.assertEqual(orchestrator.render('{"status": "FINE", "findings": []}'),
+                         '{"status": "FINE", "findings": []}')
+
+
+class FactsTests(unittest.TestCase):
+    def test_highest_verdict_wins(self):
+        raw = {"a": "Verdict: OK\nx", "b": "Verdict: CRITICAL\ny", "c": "Verdict: UNKNOWN\nz"}
+        self.assertEqual(tools.facts_status(raw), "CRITICAL")
+        self.assertEqual(tools.facts_status({"c": "Verdict: UNKNOWN\nz"}), "UNKNOWN")
 
 
 if __name__ == "__main__":

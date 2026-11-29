@@ -40,6 +40,12 @@ def run_once(cfg, mode, expect=(), push=True, quiet=False):
     report, raw, findings = orchestrator.MODES[mode](client, cfg, hostname)
     duration = round(time.monotonic() - started, 1)
     status = orchestrator.parse_status(report)
+    # What the status should be according to the tools' own verdicts (no AI).
+    expected_status = toolbox.facts_status(raw)
+    note = ""
+    if status != expected_status:
+        note = (f"Note: the automatic checks say {expected_status}, "
+                f"the AI report says {status}. Trust the checks.")
     now = datetime.datetime.now()
 
     state = _state_dir(cfg)
@@ -47,7 +53,8 @@ def run_once(cfg, mode, expect=(), push=True, quiet=False):
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(f"# Vahti report for {hostname}\n\n"
                      f"{now:%Y-%m-%d %H:%M} | mode: {mode} | model: {client.model} | "
-                     f"{duration} s\n\n{report}\n")
+                     f"{duration} s | vahti {__version__}\n\n"
+                     + (f"> {note}\n\n" if note else "") + f"{report}\n")
         for name, text in findings.items():
             handle.write(f"\n---\n## Intermediate findings: {name} agent\n\n{text}\n")
         handle.write("\n---\n## Appendix: raw tool data (not written by the AI)\n")
@@ -56,11 +63,14 @@ def run_once(cfg, mode, expect=(), push=True, quiet=False):
 
     record = {
         "time": now.isoformat(timespec="seconds"),
+        "version": __version__,
         "mode": mode,
         "model": client.model,
         "duration_s": duration,
         "status": status,
         "format_ok": status != "UNKNOWN",
+        "status_expected": expected_status,
+        "status_correct": status == expected_status,
         "tools_used": len(raw),
         "report_chars": len(report),
         **client.metrics.data,
@@ -73,12 +83,15 @@ def run_once(cfg, mode, expect=(), push=True, quiet=False):
 
     if not quiet:
         print(report)
-        print(f"\n[{mode}] status={status} time={duration}s llm_calls={record['llm_calls']} "
+        if note:
+            print("\n" + note)
+        print(f"\n[{mode}] status={status} (checks say {expected_status}) time={duration}s llm_calls={record['llm_calls']} "
               f"tool_calls={record['tool_calls']} invalid={record['invalid_tool_calls']} "
               f"fallbacks={record['forced_fallbacks']}")
         print(f"saved: {path}")
     if push:
-        sent, detail = notify.send(cfg, hostname, status, report)
+        sent, detail = notify.send(cfg, hostname, status,
+                                   (note + "\n\n" if note else "") + report)
         if not quiet:
             print("notification: " + ("sent" if sent else f"not sent ({detail})"))
     return record
@@ -113,7 +126,7 @@ def cmd_bench(cfg, args):
         for mode in ("single", "multi"):
             print(f"run {i + 1}/{args.runs} mode={mode} ...", flush=True)
             rec = run_once(cfg, mode, args.expect, push=False, quiet=True)
-            print(f"  status={rec['status']} time={rec['duration_s']}s "
+            print(f"  status={rec['status']} (checks say {rec['status_expected']}) time={rec['duration_s']}s "
                   f"tool_calls={rec['tool_calls']} fallbacks={rec['forced_fallbacks']}")
     print()
     cmd_stats(cfg, args)
@@ -131,19 +144,23 @@ def cmd_stats(cfg, args):
                 rec = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            groups.setdefault((rec["model"], rec["mode"]), []).append(rec)
+            key = (rec.get("version", "1.0.0"), rec["model"], rec["mode"])
+            groups.setdefault(key, []).append(rec)
 
     def avg(records, key):
         return sum(r.get(key, 0) for r in records) / len(records)
 
-    header = ("model", "mode", "runs", "time_s", "llm_calls", "tools_used", "invalid",
-              "text_calls", "fallbacks", "tokens", "format_ok", "detected")
+    header = ("version", "model", "mode", "runs", "time_s", "llm_calls", "tools_used",
+              "invalid", "text_calls", "fallbacks", "tokens", "format_ok", "status_ok",
+              "detected")
     rows = [header]
-    for (model, mode), recs in sorted(groups.items()):
+    for (version, model, mode), recs in sorted(groups.items()):
         expected = [v for r in recs for v in r.get("expected", {}).values()]
         detected = f"{100 * sum(expected) / len(expected):.0f}%" if expected else "-"
+        graded = [r["status_correct"] for r in recs if "status_correct" in r]
+        status_ok = f"{100 * sum(graded) / len(graded):.0f}%" if graded else "-"
         rows.append((
-            model, mode, str(len(recs)),
+            version, model, mode, str(len(recs)),
             f"{avg(recs, 'duration_s'):.0f}",
             f"{avg(recs, 'llm_calls'):.1f}",
             f"{avg(recs, 'tools_used'):.1f}/8",
@@ -152,6 +169,7 @@ def cmd_stats(cfg, args):
             f"{avg(recs, 'forced_fallbacks'):.1f}",
             f"{avg(recs, 'prompt_tokens') + avg(recs, 'completion_tokens'):.0f}",
             f"{100 * avg(recs, 'format_ok'):.0f}%",
+            status_ok,
             detected,
         ))
     if getattr(args, "csv", False):

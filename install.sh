@@ -10,6 +10,14 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 SRC="$(cd "$(dirname "$0")" && pwd)"
+# Fail early if the repository is incomplete (e.g. folders lost during upload).
+for needed in vahti/__main__.py config/vahti.conf.example sudoers/vahti \
+              systemd/vahti.service systemd/vahti.timer; do
+    if [ ! -f "$SRC/$needed" ]; then
+        echo "Missing file: $needed - the repository is incomplete." >&2
+        exit 1
+    fi
+done
 RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 step() { printf '\n==> %s\n' "$1"; }
 
@@ -68,12 +76,16 @@ chmod 755 /usr/local/bin/vahti
 
 # --- 6. configuration -----------------------------------------------------
 install -d -o root -g vahti -m 750 /etc/vahti
-if [ ! -f /etc/vahti/vahti.conf ]; then
+# -s: an empty file counts as missing. (Version 1.0 wrote the file with a shell
+# redirect, so a failed sed left an empty config behind that was then "kept".)
+if [ ! -s /etc/vahti/vahti.conf ]; then
     step "Writing /etc/vahti/vahti.conf"
     TOPIC="vahti-$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+    TMP="$(mktemp)"
     sed -e "s|^model = .*|model = ${MODEL}|" \
         -e "s|^ntfy_topic = .*|ntfy_topic = ${TOPIC}|" \
-        "$SRC/config/vahti.conf.example" > /etc/vahti/vahti.conf
+        "$SRC/config/vahti.conf.example" > "$TMP"
+    mv "$TMP" /etc/vahti/vahti.conf
 else
     step "Keeping the existing /etc/vahti/vahti.conf"
 fi

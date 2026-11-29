@@ -1,13 +1,15 @@
 """A small tool-calling agent loop with guard rails for small local models.
 
-Three things go wrong with 1-4 billion parameter models, and each has a
-counter-measure here that is also counted in the metrics:
+Things that go wrong with 1-4 billion parameter models, and the counter-measure
+used here (each one is counted in the metrics):
 
   1. the model invents a tool name          -> error message sent back to it
   2. the model writes the call as plain JSON
      text instead of a real tool call       -> parsed and executed anyway
   3. the model answers without calling any
      tool (it would be guessing)            -> all its tools are run for it
+  4. the model ignores the report format    -> the final answer is requested
+     (seen in version 1.0)                     as JSON constrained by a schema
 """
 
 import json
@@ -17,13 +19,15 @@ from . import tools as toolbox
 
 
 class Agent:
-    def __init__(self, name, system_prompt, tool_names, client, cfg, raw_data):
+    def __init__(self, name, system_prompt, tool_names, client, cfg, raw_data,
+                 final_schema=None):
         self.name = name
         self.system_prompt = system_prompt
         self.tool_names = list(tool_names)
         self.client = client
         self.cfg = cfg
         self.raw_data = raw_data  # shared dict: tool name -> raw result
+        self.final_schema = final_schema
         self.metrics = client.metrics
 
     # -- helpers ----------------------------------------------------------
@@ -60,6 +64,11 @@ class Agent:
                                  "arguments": data.get("arguments") or data.get("parameters") or {}}}
         return None
 
+    def _answer(self, messages):
+        """Final answer without tools; schema-constrained if a schema is set."""
+        message = self.client.chat(messages, fmt=self.final_schema)
+        return (message.get("content") or "").strip()
+
     def _forced_run(self, task):
         """Fallback: run every tool ourselves, then ask only for the analysis."""
         self.metrics.add("forced_fallbacks")
@@ -68,29 +77,25 @@ class Agent:
             if name not in self.raw_data:
                 self._call_tool(name, {})
             blocks.append(f"### {name}\n{self.raw_data[name]}")
-        message = self.client.chat([
+        return self._answer([
             {"role": "system", "content": self.system_prompt},
             {"role": "user", "content": task + "\n\nTool results:\n\n" + "\n\n".join(blocks)},
         ])
-        return (message.get("content") or "").strip()
 
     # -- main loop --------------------------------------------------------
 
     def run(self, task):
-        if not self.tool_names:  # e.g. the writer agent
-            message = self.client.chat([
-                {"role": "system", "content": self.system_prompt},
-                {"role": "user", "content": task},
-            ])
-            return (message.get("content") or "").strip()
-
         messages = [
             {"role": "system", "content": self.system_prompt},
             {"role": "user", "content": task},
         ]
+        if not self.tool_names:  # e.g. the writer agent
+            return self._answer(messages)
+
         schema = toolbox.schema(self.tool_names)
-        valid_calls = 0
+        called = set()
         max_steps = self.cfg.getint("agent", "max_steps")
+        finish = {"role": "user", "content": "You have all the data. Write your final answer now."}
 
         for _ in range(max_steps):
             message = self.client.chat(messages, tools=schema)
@@ -102,9 +107,11 @@ class Agent:
                     calls = [as_text]
                     message = {"role": "assistant", "content": "", "tool_calls": calls}
             if not calls:
-                if valid_calls == 0:
+                if not called:
                     return self._forced_run(task)
-                return (message.get("content") or "").strip()
+                if self.final_schema is None:
+                    return (message.get("content") or "").strip()
+                return self._answer(messages + [finish])
 
             messages.append(message)
             for call in calls:
@@ -116,13 +123,14 @@ class Agent:
                               f"Available tools: {', '.join(self.tool_names)}")
                 else:
                     result = self._call_tool(name, function.get("arguments"))
-                    valid_calls += 1
+                    called.add(name)
                 messages.append({"role": "tool", "tool_name": name, "content": result})
 
+            # Every tool has answered: no reason to offer tools again.
+            if called.issuperset(self.tool_names):
+                return self._answer(messages + [finish])
+
         # Step budget used up while the model was still calling tools.
-        if valid_calls == 0:
+        if not called:
             return self._forced_run(task)
-        messages.append({"role": "user",
-                         "content": "Stop calling tools. Write your final answer now."})
-        message = self.client.chat(messages)
-        return (message.get("content") or "").strip()
+        return self._answer(messages + [finish])
