@@ -1,0 +1,6 @@
+# /etc/sudoers.d/vahti - whitelist for the Vahti AI agent.
+#
+# The agent runs as the unprivileged user "vahti". This file lists the ONLY
+# commands it may run as root. Arguments are part of the rule: "ufw status"
+# is allowed, "ufw disable" or "ufw status verbose" is not.
+vahti ALL=(root) NOPASSWD: /usr/sbin/ufw status

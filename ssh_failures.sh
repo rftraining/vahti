@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Scenario 1: simulate a small SSH brute-force attempt against this machine.
+# Each attempt uses a user that does not exist, so nothing can actually log in.
+# Usage: ./ssh_failures.sh [number_of_attempts]
+set -u
+COUNT="${1:-12}"
+echo "Generating ${COUNT} failed SSH logins from 127.0.0.1 ..."
+for i in $(seq 1 "$COUNT"); do
+    ssh -o BatchMode=yes -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 -o LogLevel=ERROR \
+        "intruder$((i % 3))@127.0.0.1" true 2>/dev/null
+done
+echo "Done. Check with:  sudo -u vahti vahti tools | grep -A4 ssh_logins"
+echo "Words the report should contain:  --expect intruder --expect 127.0.0.1"

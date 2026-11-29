@@ -1,0 +1,24 @@
+# Vahti configuration. Installed as /etc/vahti/vahti.conf (root:vahti, mode 640).
+
+[llm]
+host = http://127.0.0.1:11434
+model = qwen2.5:3b
+# Context window in tokens. Larger values need more RAM.
+num_ctx = 4096
+# Seconds to wait for one model answer (CPU-only inference is slow).
+timeout = 900
+
+[agent]
+# Maximum number of model rounds per agent before it must answer.
+max_steps = 6
+# A filesystem at or above this percentage is flagged.
+disk_warn_percent = 85
+
+[notify]
+# The topic name works like a password: anyone who knows it can read the
+# reports. Leave it empty to disable notifications.
+ntfy_url = https://ntfy.sh
+ntfy_topic =
+
+[paths]
+state_dir = /var/lib/vahti

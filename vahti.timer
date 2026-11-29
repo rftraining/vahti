@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the Vahti AI watchman every morning
+
+[Timer]
+OnCalendar=*-*-* 07:30:00
+# A virtual machine is often switched off at 07:30. Persistent=true runs the
+# missed report shortly after the next boot instead of skipping the day.
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

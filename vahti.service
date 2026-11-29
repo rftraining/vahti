@@ -1,0 +1,23 @@
+[Unit]
+Description=Vahti AI watchman - daily server report
+Documentation=https://github.com/
+Wants=network-online.target ollama.service
+After=network-online.target ollama.service
+
+[Service]
+Type=oneshot
+User=vahti
+Group=vahti
+ExecStart=/usr/local/bin/vahti run --mode multi
+# CPU-only inference can take several minutes.
+TimeoutStartSec=1800
+Nice=10
+
+# Sandboxing. /usr, /boot and /etc are read-only for this service, /home is
+# hidden, and /tmp is private. NoNewPrivileges is deliberately NOT set because
+# it would block the single whitelisted sudo command (ufw status).
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
