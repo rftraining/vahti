@@ -13,8 +13,16 @@ Repository: https://github.com/rftraining/vahti
 - `vahti/orchestrator.py` - `single` mode (1 agent, 8 tools) and `multi` mode
   (system agent + security agent + writer). Final report is JSON constrained by
   a schema, rendered to Markdown in Python.
-- `vahti/__main__.py` - CLI: `run`, `tools`, `check`, `bench`, `stats`.
+- `vahti/llm.py` - Ollama client. `speed()` sends a short fixed prompt without
+  tools and returns tokens per second (`eval_count` / `eval_duration`, which is
+  in nanoseconds). `num_thread` ([llm], 0 = Ollama decides) is sent only if > 0.
+- `vahti/__main__.py` - CLI: `run`, `tools`, `check`, `speed`, `bench`, `stats`.
 - `install.sh` - installs Ollama, user `vahti`, sudoers whitelist, systemd timer.
+  Model choice: RAM first, then measured speed. Below `MIN_TOKENS_PER_S`
+  (default 5) or on a failed test it falls back to `qwen2.5:1.5b`, but only if
+  it chose the model itself (not with `MODEL=...`, not with an existing config,
+  where it only warns). A new config gets `num_thread` = cores - 1 (minimum 1).
+  It warns if `dmesg` contains "soft lockup".
 - Python standard library only. No pip dependencies. Keep it that way.
 
 ## Rules
@@ -48,9 +56,19 @@ Repository: https://github.com/rftraining/vahti
    single mode.
 10. Run times varied from 65 s to 1338 s for the same task (host power state).
 
+11. The model was chosen from the RAM only, which says nothing about speed
+    (see 6 and 10). The installer now measures tokens per second and limits
+    the threads (version 1.2.0). Not yet tested on the VM: the speed-based fallback, the
+    `speed` command against a real Ollama, and `tests/test_llm.py` (no Python
+    on the Windows host).
+
 ## Still to do
-- Benchmark v1.1 (`vahti bench --runs 2 --expect intruder --expect
+- On the VM: `python3 -m unittest discover -s tests -v`, then
+  `sudo ./install.sh` and `sudo -u vahti vahti speed`; note the tokens/s.
+- Benchmark (`vahti bench --runs 2 --expect intruder --expect
   vahti-test-fail --expect threshold`) and compare with v1.0 in `vahti stats`.
+  Runs made from now on are recorded as 1.2.0 (it adds `num_thread` and the
+  speed test; the agents and the report format are those of 1.1).
 - Run `tests/scenarios/cleanup.sh`, enable UFW, show that the status changes.
 - Check the timer: `systemctl list-timers vahti.timer`.
 - Write the 2-5 page report in the Haaga-Helia template, and a video script.

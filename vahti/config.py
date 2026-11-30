@@ -11,6 +11,7 @@ DEFAULTS = {
         "model": "qwen2.5:3b",
         "num_ctx": "4096",
         "timeout": "900",
+        "num_thread": "0",
     },
     "agent": {
         "max_steps": "6",
@@ -38,6 +39,8 @@ def load(path=None):
         cfg["llm"]["host"] = os.environ["VAHTI_LLM_HOST"]
     if os.environ.get("VAHTI_MODEL"):
         cfg["llm"]["model"] = os.environ["VAHTI_MODEL"]
+    if os.environ.get("VAHTI_NUM_THREAD"):
+        cfg["llm"]["num_thread"] = os.environ["VAHTI_NUM_THREAD"]
     if os.environ.get("VAHTI_STATE_DIR"):
         cfg["paths"]["state_dir"] = os.environ["VAHTI_STATE_DIR"]
     return cfg

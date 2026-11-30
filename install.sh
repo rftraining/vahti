@@ -4,6 +4,11 @@
 # Optional: choose the model yourself, e.g.  sudo MODEL=qwen2.5:1.5b ./install.sh
 set -euo pipefail
 
+# A model slower than this (tokens per second, measured after the download) is
+# replaced by the smaller FALLBACK_MODEL, unless MODEL was given explicitly.
+MIN_TOKENS_PER_S="${MIN_TOKENS_PER_S:-5}"
+FALLBACK_MODEL="qwen2.5:1.5b"
+
 if [ "$(id -u)" -ne 0 ]; then
     echo "Please run this script with sudo." >&2
     exit 1
@@ -22,13 +27,21 @@ RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 step() { printf '\n==> %s\n' "$1"; }
 
 # --- 1. choose a model that fits into the RAM of this machine -------------
-# An existing config is kept (step 6), so download the model it names.
-if [ -z "${MODEL:-}" ] && [ -s /etc/vahti/vahti.conf ]; then
+# MODEL_SOURCE remembers who chose it: env (the administrator), config (an
+# existing config, which is kept in step 6) or auto (this script, from the RAM).
+if [ -n "${MODEL:-}" ]; then
+    MODEL_SOURCE="env"
+elif [ -s /etc/vahti/vahti.conf ]; then
     MODEL=$(sed -n 's/^model *= *//p' /etc/vahti/vahti.conf | head -n1)
+    MODEL_SOURCE="config"
 fi
 if [ -z "${MODEL:-}" ]; then
-    if [ "$RAM_MB" -lt 5500 ]; then MODEL="qwen2.5:1.5b"; else MODEL="qwen2.5:3b"; fi
+    if [ "$RAM_MB" -lt 5500 ]; then MODEL="$FALLBACK_MODEL"; else MODEL="qwen2.5:3b"; fi
+    MODEL_SOURCE="auto"
 fi
+# Leave one core to the system: a VM with every core busy stalls (soft lockups).
+THREADS=$(( $(nproc) - 1 ))
+if [ "$THREADS" -lt 1 ]; then THREADS=1; fi
 step "Machine has ${RAM_MB} MB RAM and $(nproc) CPU(s); using model ${MODEL}"
 if [ "$RAM_MB" -lt 3500 ]; then
     echo "WARNING: less than 4 GB RAM. Give the VM more memory if the model fails to load."
@@ -53,6 +66,59 @@ for _ in $(seq 1 30); do
 done
 step "Downloading model ${MODEL} (1-2 GB, this takes a while)"
 ollama pull "$MODEL"
+
+# --- 3b. is the model fast enough on this machine? ------------------------
+# Prints the tokens per second of model $1; fails if the test fails. Runs the
+# code from the repository (-B: leave no root-owned __pycache__ behind). A new
+# config will get num_thread = THREADS, so the test uses the same value.
+measure_speed() {
+    (
+        cd "$SRC"
+        export VAHTI_MODEL="$1"
+        [ -s /etc/vahti/vahti.conf ] || export VAHTI_NUM_THREAD="$THREADS"
+        python3 -B -m vahti speed --timeout 120
+    ) | awk 'NR == 1 {print $1}'
+}
+# Sets SLOW_REASON to why model $1 is too slow, or to "" if it is fast enough.
+check_speed() {
+    TPS=$(measure_speed "$1") || TPS=""
+    if [ -z "$TPS" ]; then
+        SLOW_REASON="the speed test failed"
+    elif awk -v a="$TPS" -v b="$MIN_TOKENS_PER_S" 'BEGIN {exit !(a + 0 < b + 0)}'; then
+        SLOW_REASON="it produced only ${TPS} tokens/s (minimum: ${MIN_TOKENS_PER_S})"
+    else
+        SLOW_REASON=""
+        echo "Speed of ${1}: ${TPS} tokens/s (minimum: ${MIN_TOKENS_PER_S})"
+    fi
+}
+step "Measuring the speed of ${MODEL} (short test prompt)"
+check_speed "$MODEL"
+if [ -n "$SLOW_REASON" ]; then
+    if [ "$MODEL_SOURCE" = "auto" ] && [ "$MODEL" != "$FALLBACK_MODEL" ]; then
+        echo "Model ${MODEL} is too slow on this machine: ${SLOW_REASON}."
+        step "Downloading the smaller model ${FALLBACK_MODEL} instead"
+        ollama pull "$FALLBACK_MODEL"
+        echo "Note: ${MODEL} is still on disk. Remove it with: ollama rm ${MODEL}"
+        MODEL="$FALLBACK_MODEL"
+        check_speed "$MODEL"
+        if [ -n "$SLOW_REASON" ]; then
+            echo "WARNING: ${MODEL} is slow as well: ${SLOW_REASON}. Reports will take long."
+        fi
+    else
+        echo "WARNING: model ${MODEL} is slow on this machine: ${SLOW_REASON}."
+        case "$MODEL_SOURCE" in
+            env)    echo "         Keeping it because MODEL was given explicitly." ;;
+            config) echo "         Keeping it because /etc/vahti/vahti.conf names it. To switch:"
+                    echo "         set 'model = ${FALLBACK_MODEL}' there and run: ollama pull ${FALLBACK_MODEL}" ;;
+            *)      echo "         There is no smaller model to fall back to." ;;
+        esac
+    fi
+fi
+LOCKUPS=$(dmesg 2>/dev/null | grep -ci "soft lockup" || true)
+if [ "${LOCKUPS:-0}" -gt 0 ] 2>/dev/null; then
+    echo "WARNING: the kernel log contains ${LOCKUPS} 'soft lockup' message(s). The VM"
+    echo "         probably has more virtual CPUs than the host can serve; give it fewer."
+fi
 
 # --- 4. dedicated unprivileged user ---------------------------------------
 step "Creating the system user 'vahti' (no password, no login shell)"
@@ -87,6 +153,7 @@ if [ ! -s /etc/vahti/vahti.conf ]; then
     TOPIC="vahti-$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     TMP="$(mktemp)"
     sed -e "s|^model *=.*|model = ${MODEL}|" \
+        -e "s|^num_thread *=.*|num_thread = ${THREADS}|" \
         -e "s|^ntfy_topic *=.*|ntfy_topic = ${TOPIC}|" \
         "$SRC/config/vahti.conf.example" > "$TMP"
     mv "$TMP" /etc/vahti/vahti.conf
@@ -128,6 +195,7 @@ Vahti is installed.
   Phone notifications : ${NOTIFY_HELP}
   Test the permissions: sudo -u vahti vahti tools
   Test the model      : sudo -u vahti vahti check
+  Measure its speed   : sudo -u vahti vahti speed
   First report        : sudo -u vahti vahti run
   Timer               : systemctl list-timers vahti.timer
 

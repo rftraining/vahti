@@ -62,7 +62,8 @@ class Handler(BaseHTTPRequestHandler):
                 "actions": ["a", "b", "c", "d"]})
         else:
             message["content"] = "Everything looks fine." if BEHAVIOUR == "noformat" else REPORT
-        self._send({"message": message, "prompt_eval_count": 100, "eval_count": 20})
+        self._send({"message": message, "prompt_eval_count": 100, "eval_count": 20,
+                    "eval_duration": 2_000_000_000})  # 20 tokens in 2 s
 
     def log_message(self, *args):
         pass

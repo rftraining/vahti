@@ -72,11 +72,31 @@ sudo ./install.sh
 The installer prints an ntfy topic. Install the ntfy app on your phone and
 subscribe to that topic to receive the reports.
 
+### How the installer chooses the model
+
+1. From the RAM: `qwen2.5:3b`, or `qwen2.5:1.5b` below about 5.5 GB.
+2. From the measured speed: after the download it runs a short test prompt
+   (`vahti speed`). If the model produces fewer than 5 tokens per second, or
+   the test fails, the installer downloads `qwen2.5:1.5b`, uses it and says why.
+
+```bash
+sudo MIN_TOKENS_PER_S=8 ./install.sh      # stricter speed limit
+sudo MODEL=qwen2.5:3b ./install.sh        # your choice, no automatic fallback
+```
+
+A model named in an existing `/etc/vahti/vahti.conf` is also kept; the
+installer then only warns if it is slow. A new configuration gets
+`num_thread` set to the number of CPU cores minus one, so that the model does
+not occupy every core. The installer also warns if the kernel log contains
+"soft lockup" messages, a sign that the VM has more virtual CPUs than the host
+can serve.
+
 ## Use
 
 ```bash
 sudo -u vahti vahti tools            # raw tool output, no AI (permission test)
 sudo -u vahti vahti check            # is Ollama running, is the model there?
+sudo -u vahti vahti speed            # model speed in tokens per second
 sudo -u vahti vahti run              # multi-agent report + notification
 sudo -u vahti vahti run --mode single --no-notify
 sudo -u vahti vahti bench --runs 3   # compare both modes
@@ -85,12 +105,13 @@ systemctl list-timers vahti.timer    # when is the next automatic run?
 journalctl -u vahti.service          # output of the automatic runs
 ```
 
-Settings are in `/etc/vahti/vahti.conf`.
+Settings are in `/etc/vahti/vahti.conf`. `num_thread` in the `[llm]` section
+sets how many CPU threads the model uses (0 lets Ollama decide).
 
 ## Test it
 
 ```bash
-python3 -m unittest discover -s tests -v      # parser unit tests
+python3 -m unittest discover -s tests -v      # parser and client unit tests
 
 ./tests/scenarios/ssh_failures.sh             # 12 failed SSH logins
 sudo ./tests/scenarios/failed_service.sh      # a service that fails

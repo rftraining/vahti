@@ -7,6 +7,9 @@ model = qwen2.5:3b
 num_ctx = 4096
 # Seconds to wait for one model answer (CPU-only inference is slow).
 timeout = 900
+# CPU threads used by the model. 0 lets Ollama decide. The installer writes
+# the number of CPU cores minus one, so the system stays responsive.
+num_thread = 0
 
 [agent]
 # Maximum number of model rounds per agent before it must answer.

@@ -29,7 +29,8 @@ def _state_dir(cfg):
 
 def _client(cfg):
     return OllamaClient(cfg.get("llm", "host"), cfg.get("llm", "model"),
-                        cfg.get("llm", "num_ctx"), cfg.get("llm", "timeout"), Metrics())
+                        cfg.get("llm", "num_ctx"), cfg.get("llm", "timeout"), Metrics(),
+                        cfg.get("llm", "num_thread"))
 
 
 def run_once(cfg, mode, expect=(), push=True, quiet=False):
@@ -121,6 +122,15 @@ def cmd_check(cfg, args):
     return 0
 
 
+def cmd_speed(cfg, args):
+    """Measure the generation speed. install.sh reads the first word."""
+    client = _client(cfg)
+    rate = client.speed(timeout=args.timeout)
+    print(f"{rate:.1f} tokens/s (model {client.model}, "
+          f"num_thread {client.num_thread or 'auto'})")
+    return 0
+
+
 def cmd_bench(cfg, args):
     for i in range(args.runs):
         for mode in ("single", "multi"):
@@ -201,6 +211,11 @@ def main(argv=None):
 
     sub.add_parser("tools", help="print raw tool results without any AI").set_defaults(func=cmd_tools)
     sub.add_parser("check", help="check that Ollama and the model work").set_defaults(func=cmd_check)
+
+    speed = sub.add_parser("speed", help="measure the model speed in tokens per second")
+    speed.add_argument("--timeout", type=int, default=120, metavar="SECONDS",
+                       help="give up after this many seconds (default: 120)")
+    speed.set_defaults(func=cmd_speed)
 
     bench = sub.add_parser("bench", help="run both modes several times and compare")
     bench.add_argument("--runs", type=int, default=3)
