@@ -22,6 +22,10 @@ RAM_MB=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
 step() { printf '\n==> %s\n' "$1"; }
 
 # --- 1. choose a model that fits into the RAM of this machine -------------
+# An existing config is kept (step 6), so download the model it names.
+if [ -z "${MODEL:-}" ] && [ -s /etc/vahti/vahti.conf ]; then
+    MODEL=$(sed -n 's/^model *= *//p' /etc/vahti/vahti.conf | head -n1)
+fi
 if [ -z "${MODEL:-}" ]; then
     if [ "$RAM_MB" -lt 5500 ]; then MODEL="qwen2.5:1.5b"; else MODEL="qwen2.5:3b"; fi
 fi
@@ -82,12 +86,17 @@ if [ ! -s /etc/vahti/vahti.conf ]; then
     step "Writing /etc/vahti/vahti.conf"
     TOPIC="vahti-$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
     TMP="$(mktemp)"
-    sed -e "s|^model = .*|model = ${MODEL}|" \
-        -e "s|^ntfy_topic = .*|ntfy_topic = ${TOPIC}|" \
+    sed -e "s|^model *=.*|model = ${MODEL}|" \
+        -e "s|^ntfy_topic *=.*|ntfy_topic = ${TOPIC}|" \
         "$SRC/config/vahti.conf.example" > "$TMP"
     mv "$TMP" /etc/vahti/vahti.conf
 else
     step "Keeping the existing /etc/vahti/vahti.conf"
+    CONF_MODEL=$(sed -n 's/^model *= *//p' /etc/vahti/vahti.conf | head -n1)
+    if [ "$CONF_MODEL" != "$MODEL" ]; then
+        echo "Note: the config uses model '${CONF_MODEL}', not '${MODEL}'."
+        echo "      Edit 'model =' in /etc/vahti/vahti.conf to switch."
+    fi
 fi
 chown root:vahti /etc/vahti/vahti.conf
 chmod 640 /etc/vahti/vahti.conf
@@ -105,13 +114,18 @@ systemctl daemon-reload
 systemctl enable --now vahti.timer
 
 # --- done -----------------------------------------------------------------
-TOPIC_NOW=$(awk -F' = ' '/^ntfy_topic/ {print $2}' /etc/vahti/vahti.conf)
+TOPIC_NOW=$(sed -n 's/^ntfy_topic *= *//p' /etc/vahti/vahti.conf)
+if [ -n "$TOPIC_NOW" ]; then
+    NOTIFY_HELP="install the \"ntfy\" app and subscribe to the topic
+                        ${TOPIC_NOW}"
+else
+    NOTIFY_HELP="disabled (ntfy_topic is empty in /etc/vahti/vahti.conf)"
+fi
 cat <<EOF
 
 Vahti is installed.
 
-  Phone notifications : install the "ntfy" app and subscribe to the topic
-                        ${TOPIC_NOW}
+  Phone notifications : ${NOTIFY_HELP}
   Test the permissions: sudo -u vahti vahti tools
   Test the model      : sudo -u vahti vahti check
   First report        : sudo -u vahti vahti run
