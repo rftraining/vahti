@@ -125,7 +125,12 @@ def cmd_bench(cfg, args):
     for i in range(args.runs):
         for mode in ("single", "multi"):
             print(f"run {i + 1}/{args.runs} mode={mode} ...", flush=True)
-            rec = run_once(cfg, mode, args.expect, push=False, quiet=True)
+            try:
+                rec = run_once(cfg, mode, args.expect, push=False, quiet=True)
+            except LLMError as exc:
+                # One slow answer must not throw away an hour of measurements.
+                print(f"  FAILED: {exc} (run skipped)")
+                continue
             print(f"  status={rec['status']} (checks say {rec['status_expected']}) time={rec['duration_s']}s "
                   f"tool_calls={rec['tool_calls']} fallbacks={rec['forced_fallbacks']}")
     print()
