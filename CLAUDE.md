@@ -70,15 +70,21 @@ Repository: https://github.com/rftraining/vahti
     (`status`, `status_expected`, `status_correct` keep their meaning).
     Unit tests pass on the Windows host in a Python 3.10 container (there is
     no Python on Windows itself); not yet run on the VM.
+13. A check with the verdict UNKNOWN (tool unavailable) did not raise the
+    overall status: five of eight tools could fail and the title still said
+    "Checks: OK". Since version 1.3.1 an UNKNOWN check (or a result without a
+    verdict line) makes the overall status at least WARNING, UNKNOWN lines
+    are listed with the warnings, and the agents are told to report such a
+    check as WARNING. `facts_status` returns UNKNOWN only for no results.
 
 ## Still to do
 - On the VM: `python3 -m unittest discover -s tests -v`, then
   `sudo ./install.sh` and `sudo -u vahti vahti speed`; note the tokens/s.
 - Benchmark (`vahti bench --runs 2 --expect intruder --expect
   vahti-test-fail --expect threshold`) and compare with v1.0 in `vahti stats`.
-  Runs made from now on are recorded as 1.3.0 (1.2 added `num_thread` and the
-  speed test, 1.3 the "Checks" list; the agents and the AI report format are
-  those of 1.1).
+  Runs made from now on are recorded as 1.3.1 (1.2 added `num_thread` and the
+  speed test, 1.3 the "Checks" list, 1.3.1 UNKNOWN counted as WARNING, which
+  also changes `status_expected`; the AI report format is that of 1.1).
 - Run `tests/scenarios/cleanup.sh`, enable UFW, show that the status changes.
 - Check the timer: `systemctl list-timers vahti.timer`.
 - Write the 2-5 page report in the Haaga-Helia template, and a video script.

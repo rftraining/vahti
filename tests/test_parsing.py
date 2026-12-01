@@ -100,7 +100,20 @@ class FactsTests(unittest.TestCase):
     def test_highest_verdict_wins(self):
         raw = {"a": "Verdict: OK\nx", "b": "Verdict: CRITICAL\ny", "c": "Verdict: UNKNOWN\nz"}
         self.assertEqual(tools.facts_status(raw), "CRITICAL")
-        self.assertEqual(tools.facts_status({"c": "Verdict: UNKNOWN\nz"}), "UNKNOWN")
+
+    def test_unknown_counts_as_warning(self):
+        ok, unknown, critical = "Verdict: OK\nx", "Verdict: UNKNOWN\nz", "Verdict: CRITICAL\ny"
+        self.assertEqual(tools.facts_status({"c": unknown}), "WARNING")
+        self.assertEqual(tools.facts_status({"a": ok, "c": unknown}), "WARNING")
+        self.assertEqual(tools.facts_status({"b": critical, "c": unknown}), "CRITICAL")
+        self.assertEqual(tools.facts_status({"a": ok}), "OK")
+
+    def test_missing_verdict_line_counts_as_warning(self):
+        self.assertEqual(tools.facts_status({"a": "Verdict: OK\nx", "d": "plain text"}), "WARNING")
+        self.assertEqual(tools.facts_status({"d": ""}), "WARNING")
+
+    def test_no_results(self):
+        self.assertEqual(tools.facts_status({}), "UNKNOWN")
 
 
 class ChecksSummaryTests(unittest.TestCase):
@@ -108,6 +121,7 @@ class ChecksSummaryTests(unittest.TestCase):
         raw = {
             "memory_and_load": "Verdict: OK\nMemory used: 41%\nLoad average: 0.10",
             "firewall_status": "Verdict: UNKNOWN\nunavailable: OSError: no ufw",
+            "pending_updates": "Verdict: WARNING\n3 package update(s) pending",
             "disk_usage": ("Verdict: CRITICAL\n"
                            "/boot  21% used\n"
                            "/      91% used  <-- ABOVE THE 85% THRESHOLD\n"
@@ -116,8 +130,10 @@ class ChecksSummaryTests(unittest.TestCase):
         lines = tools.checks_summary(raw).splitlines()
         self.assertEqual(lines, [
             "- [CRITICAL] disk_usage: /      91% used",
-            "- [OK] memory_and_load: Memory used: 41%",
+            # UNKNOWN keeps its label but ranks like WARNING, before the OK lines
             "- [UNKNOWN] firewall_status: unavailable: OSError: no ufw",
+            "- [WARNING] pending_updates: 3 package update(s) pending",
+            "- [OK] memory_and_load: Memory used: 41%",
         ])
         self.assertNotIn("<--", "\n".join(lines))
 

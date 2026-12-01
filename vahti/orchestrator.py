@@ -25,8 +25,9 @@ RULES = (
     "Rules: use ONLY facts that appear in tool results. Never invent numbers, IP "
     "addresses or service names. Every tool result starts with a line 'Verdict: OK', "
     "'Verdict: WARNING' or 'Verdict: CRITICAL'. That verdict is the severity of the "
-    "finding. Copy it; never raise or lower it yourself. If the verdict is UNKNOWN, "
-    "say that the check was unavailable."
+    "finding. Copy it; never raise or lower it yourself. A check whose verdict "
+    "is UNKNOWN could not run: report it as WARNING and say that the check was "
+    "unavailable."
 )
 
 REPORT_SCHEMA = {

@@ -308,17 +308,24 @@ LEVELS = ("OK", "WARNING", "CRITICAL")
 
 def facts_status(raw):
     """Highest verdict among the tool results: the status a correct report
-    must have. Computed without any AI, so it can be used to grade the AI."""
-    worst = -1
+    must have. Computed without any AI, so it can be used to grade the AI.
+    A check that could not run (verdict UNKNOWN, or no verdict line at all)
+    counts as WARNING: broken monitoring must not look healthy. Only an empty
+    set of results gives UNKNOWN."""
+    if not raw:
+        return "UNKNOWN"
+    worst = 0
     for text in raw.values():
         match = re.match(r"Verdict: (\w+)", text)
-        if match and match.group(1) in LEVELS:
-            worst = max(worst, LEVELS.index(match.group(1)))
-    return LEVELS[worst] if worst >= 0 else "UNKNOWN"
+        level = match.group(1) if match else "UNKNOWN"
+        rank = LEVELS.index(level) if level in LEVELS else LEVELS.index("WARNING")
+        worst = max(worst, rank)
+    return LEVELS[worst]
 
 
 def checks_summary(raw):
-    """One line per check, worst first, built from the tool results only."""
+    """One line per check, worst first, built from the tool results only.
+    UNKNOWN lines keep their label but are ranked like WARNING."""
     rows = []
     for name, text in raw.items():
         lines = [line for line in text.splitlines() if line.strip()]
@@ -327,6 +334,6 @@ def checks_summary(raw):
         details = lines[1:] if match else lines
         flagged = [line for line in details if "<--" in line]
         detail = (flagged or details or ["no data"])[0].split("  <--")[0].strip()
-        order = LEVELS.index(level) if level in LEVELS else -1
+        order = LEVELS.index(level) if level in LEVELS else LEVELS.index("WARNING")
         rows.append((-order, name, f"- [{level}] {name}: {detail}"))
     return "\n".join(row[2] for row in sorted(rows))
