@@ -1,6 +1,6 @@
 [Unit]
 Description=Vahti AI watchman - daily server report
-Documentation=https://github.com/
+Documentation=https://github.com/rftraining/vahti
 Wants=network-online.target ollama.service
 After=network-online.target ollama.service
 
