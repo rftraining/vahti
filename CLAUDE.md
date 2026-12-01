@@ -8,7 +8,9 @@ Repository: https://github.com/rftraining/vahti
 
 ## Architecture (see README.md)
 - `vahti/tools.py` - 8 read-only tools, fixed argv, no shell. Since v1.1 every
-  tool returns its own verdict (OK / WARNING / CRITICAL).
+  tool returns its own verdict (OK / WARNING / CRITICAL). `checks_summary()`
+  turns the tool results into one line per check, worst first, without AI;
+  since v1.3 reports and notifications start with it (see `run_once`).
 - `vahti/agents.py` - tool-calling loop with fallbacks for small models.
 - `vahti/orchestrator.py` - `single` mode (1 agent, 8 tools) and `multi` mode
   (system agent + security agent + writer). Final report is JSON constrained by
@@ -58,17 +60,25 @@ Repository: https://github.com/rftraining/vahti
 
 11. The model was chosen from the RAM only, which says nothing about speed
     (see 6 and 10). The installer now measures tokens per second and limits
-    the threads (version 1.2.0). Not yet tested on the VM: the speed-based fallback, the
-    `speed` command against a real Ollama, and `tests/test_llm.py` (no Python
-    on the Windows host).
+    the threads (version 1.2.0). Not yet tested on the VM: the speed-based
+    fallback and the `speed` command against a real Ollama.
+12. The severity labels written by the model are not reliable (real example:
+    `[CRITICAL] No failed systemd units.`). Since version 1.3.0 every report
+    and notification starts with a "Checks" list computed by the code; the
+    notification title and priority follow the checks, not the AI. The AI
+    text is kept below, unchanged, and is still graded in the metrics
+    (`status`, `status_expected`, `status_correct` keep their meaning).
+    Unit tests pass on the Windows host in a Python 3.10 container (there is
+    no Python on Windows itself); not yet run on the VM.
 
 ## Still to do
 - On the VM: `python3 -m unittest discover -s tests -v`, then
   `sudo ./install.sh` and `sudo -u vahti vahti speed`; note the tokens/s.
 - Benchmark (`vahti bench --runs 2 --expect intruder --expect
   vahti-test-fail --expect threshold`) and compare with v1.0 in `vahti stats`.
-  Runs made from now on are recorded as 1.2.0 (it adds `num_thread` and the
-  speed test; the agents and the report format are those of 1.1).
+  Runs made from now on are recorded as 1.3.0 (1.2 added `num_thread` and the
+  speed test, 1.3 the "Checks" list; the agents and the AI report format are
+  those of 1.1).
 - Run `tests/scenarios/cleanup.sh`, enable UFW, show that the status changes.
 - Check the timer: `systemctl list-timers vahti.timer`.
 - Write the 2-5 page report in the Haaga-Helia template, and a video script.

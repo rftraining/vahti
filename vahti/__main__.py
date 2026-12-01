@@ -47,6 +47,10 @@ def run_once(cfg, mode, expect=(), push=True, quiet=False):
     if status != expected_status:
         note = (f"Note: the automatic checks say {expected_status}, "
                 f"the AI report says {status}. Trust the checks.")
+    # The severity labels written by the model are not reliable, so every
+    # report and notification starts with this list, built without any AI.
+    checks = (f"## Checks: {expected_status} (computed by code, not by the AI)\n"
+              + toolbox.checks_summary(raw))
     now = datetime.datetime.now()
 
     state = _state_dir(cfg)
@@ -55,6 +59,7 @@ def run_once(cfg, mode, expect=(), push=True, quiet=False):
         handle.write(f"# Vahti report for {hostname}\n\n"
                      f"{now:%Y-%m-%d %H:%M} | mode: {mode} | model: {client.model} | "
                      f"{duration} s | vahti {__version__}\n\n"
+                     f"{checks}\n\n## AI analysis\n\n"
                      + (f"> {note}\n\n" if note else "") + f"{report}\n")
         for name, text in findings.items():
             handle.write(f"\n---\n## Intermediate findings: {name} agent\n\n{text}\n")
@@ -83,6 +88,8 @@ def run_once(cfg, mode, expect=(), push=True, quiet=False):
         handle.write(json.dumps(record) + "\n")
 
     if not quiet:
+        print(checks)
+        print("\n## AI analysis\n")
         print(report)
         if note:
             print("\n" + note)
@@ -91,8 +98,10 @@ def run_once(cfg, mode, expect=(), push=True, quiet=False):
               f"fallbacks={record['forced_fallbacks']}")
         print(f"saved: {path}")
     if push:
-        sent, detail = notify.send(cfg, hostname, status,
-                                   (note + "\n\n" if note else "") + report)
+        # Title and priority follow the checks, not the AI.
+        sent, detail = notify.send(cfg, hostname, expected_status,
+                                   checks + "\n\n## AI analysis\n\n"
+                                   + (note + "\n\n" if note else "") + report)
         if not quiet:
             print("notification: " + ("sent" if sent else f"not sent ({detail})"))
     return record

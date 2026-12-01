@@ -315,3 +315,18 @@ def facts_status(raw):
         if match and match.group(1) in LEVELS:
             worst = max(worst, LEVELS.index(match.group(1)))
     return LEVELS[worst] if worst >= 0 else "UNKNOWN"
+
+
+def checks_summary(raw):
+    """One line per check, worst first, built from the tool results only."""
+    rows = []
+    for name, text in raw.items():
+        lines = [line for line in text.splitlines() if line.strip()]
+        match = re.match(r"Verdict: (\w+)", lines[0]) if lines else None
+        level = match.group(1) if match else "UNKNOWN"
+        details = lines[1:] if match else lines
+        flagged = [line for line in details if "<--" in line]
+        detail = (flagged or details or ["no data"])[0].split("  <--")[0].strip()
+        order = LEVELS.index(level) if level in LEVELS else -1
+        rows.append((-order, name, f"- [{level}] {name}: {detail}"))
+    return "\n".join(row[2] for row in sorted(rows))

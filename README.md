@@ -52,7 +52,10 @@ on four levels:
 
 The program itself lives in `/opt/vahti` and is owned by root, so the agent
 cannot change its own code. Every report ends with the raw tool output, so a
-human can check what the model claimed.
+human can check what the model claimed. Because the severity labels written by
+the model are not reliable, every report and notification starts with a list
+of checks computed by the code without any AI; the notification title and
+priority follow that list, and the AI text is shown below it.
 
 ## Requirements
 

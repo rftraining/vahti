@@ -103,5 +103,28 @@ class FactsTests(unittest.TestCase):
         self.assertEqual(tools.facts_status({"c": "Verdict: UNKNOWN\nz"}), "UNKNOWN")
 
 
+class ChecksSummaryTests(unittest.TestCase):
+    def test_order_and_flagged_line(self):
+        raw = {
+            "memory_and_load": "Verdict: OK\nMemory used: 41%\nLoad average: 0.10",
+            "firewall_status": "Verdict: UNKNOWN\nunavailable: OSError: no ufw",
+            "disk_usage": ("Verdict: CRITICAL\n"
+                           "/boot  21% used\n"
+                           "/      91% used  <-- ABOVE THE 85% THRESHOLD\n"
+                           "/home  10% used"),
+        }
+        lines = tools.checks_summary(raw).splitlines()
+        self.assertEqual(lines, [
+            "- [CRITICAL] disk_usage: /      91% used",
+            "- [OK] memory_and_load: Memory used: 41%",
+            "- [UNKNOWN] firewall_status: unavailable: OSError: no ufw",
+        ])
+        self.assertNotIn("<--", "\n".join(lines))
+
+    def test_result_without_verdict(self):
+        self.assertEqual(tools.checks_summary({"a": "", "b": "plain text"}),
+                         "- [UNKNOWN] a: no data\n- [UNKNOWN] b: plain text")
+
+
 if __name__ == "__main__":
     unittest.main()
